@@ -12,8 +12,11 @@ from __future__ import annotations
 import json
 import random
 import re
+import time
 from collections import Counter
 from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
 from typing import Optional
 
 VALORES = (1, 2, 3, 4, 5, 6, 7, 10, 11, 12)
@@ -159,17 +162,26 @@ def validar_desconfianza(accion: Optional[dict]) -> tuple[Optional[bool], Option
     if accion is None:
         return None, "No encontré ningún objeto JSON con la clave \"action\"."
     tipo = str(accion.get("action", "")).strip().lower()
-    if tipo == "challenge":
+    if tipo in ("challenge", "desconfiar", "desconfío", "desconfio"):  # aceptamos también el español
         return True, None
-    if tipo == "believe":
+    if tipo in ("believe", "creer", "creo"):
         return False, None
     return None, f"'action' debe ser \"challenge\" o \"believe\", no {accion.get('action')!r}."
 
 
 # ------------------------------------------------------------------ partida
+def describir_jugador(jugador) -> dict:
+    """Tipo de jugador y, si es un modelo, cuál y con qué estilo (para el log)."""
+    datos = {"tipo": type(jugador).__name__}
+    for attr in ("modelo", "estilo"):
+        if hasattr(jugador, attr):
+            datos[attr] = getattr(jugador, attr)
+    return datos
+
+
 class Partida:
     def __init__(self, jugadores: dict, seed: Optional[int] = None, verbose: bool = True,
-                 max_turnos: int = MAX_TURNOS):
+                 max_turnos: int = MAX_TURNOS, log_dir: Optional[str] = None):
         if not 2 <= len(jugadores) <= 6:
             raise ValueError("El Mentiroso se juega de 2 a 6 jugadores.")
         self.jugadores = jugadores                    # nombre -> jugador (con método actuar)
@@ -186,11 +198,37 @@ class Partida:
         self.past_rounds: list[dict] = []
         self.errores = {n: 0 for n in self.nombres}   # respuestas inválidas por jugador
         self.ganador: Optional[str] = None
+        self.log_jsonl = self.log_txt = None
+        if log_dir:
+            self._abrir_log(Path(log_dir))
+        self.registrar({"evento": "inicio", "seed": seed, "primero": self.turno,
+                        "jugadores": {n: describir_jugador(j) for n, j in jugadores.items()},
+                        "manos_iniciales": {n: sorted(m) for n, m in self.manos.items()}})
+
+    # ---------------------------------------------------------- registro (logs)
+    def _abrir_log(self, carpeta: Path) -> None:
+        """Crea logs/partida_<fecha>.jsonl (detalle) y .txt (narración legible)."""
+        carpeta.mkdir(parents=True, exist_ok=True)
+        base = f"partida_{datetime.now():%Y%m%d-%H%M%S}"
+        n, nombre = 1, base
+        while (carpeta / f"{nombre}.jsonl").exists():
+            n += 1
+            nombre = f"{base}_{n}"
+        self.log_jsonl = carpeta / f"{nombre}.jsonl"
+        self.log_txt = carpeta / f"{nombre}.txt"
+
+    def registrar(self, evento: dict) -> None:
+        if self.log_jsonl:
+            with open(self.log_jsonl, "a", encoding="utf-8") as f:
+                f.write(json.dumps(evento, ensure_ascii=False, default=str) + "\n")
 
     # ---------------------------------------------------------- utilidades
     def decir(self, texto: str) -> None:
         if self.verbose:
             print(texto)
+        if self.log_txt:
+            with open(self.log_txt, "a", encoding="utf-8") as f:
+                f.write(texto + "\n")
 
     def siguiente(self, nombre: str) -> str:
         return self.nombres[(self.nombres.index(nombre) + 1) % len(self.nombres)]
@@ -217,15 +255,21 @@ class Partida:
     def preguntar(self, nombre: str, obs: Observation, validar):
         """Pide una acción al jugador y la valida; reintenta con feedback si es inválida."""
         feedback = None
-        for _ in range(MAX_INTENTOS):
+        for intento in range(1, MAX_INTENTOS + 1):
+            t0 = time.perf_counter()
+            resultado = None
             try:
                 respuesta = self.jugadores[nombre].actuar(obs, feedback)
             except Exception as exc:  # p. ej. Ollama caído: cuenta como respuesta inválida
-                respuesta, error = None, f"error del jugador: {exc}"
+                respuesta, error = None, f"error del jugador: {type(exc).__name__}: {exc}"
             else:
                 resultado, error = validar(parse_respuesta(respuesta))
-                if error is None:
-                    return resultado
+            self.registrar({"evento": "respuesta", "ronda": self.round_number, "jugador": nombre,
+                            "decision": obs.decision, "intento": intento, "respuesta": respuesta,
+                            "valida": error is None, "error": error,
+                            "segundos": round(time.perf_counter() - t0, 3)})
+            if error is None:
+                return resultado
             self.errores[nombre] += 1
             self.decir(f"   ({nombre}: respuesta inválida -> {error})")
             feedback = (f"Tu respuesta anterior fue RECHAZADA: {error}\n"
@@ -241,6 +285,7 @@ class Partida:
             valor = self.round_value or self.rng.choice(VALORES_DECLARABLES)
             jugada = {"discard": [], "value": valor, "cards": [self.rng.choice(self.manos[nombre])]}
             self.decir(f"   ({nombre} no dio una jugada válida: el árbitro juega una carta por él)")
+            self.registrar({"evento": "jugada_por_defecto", "ronda": self.round_number, "jugador": nombre})
 
         for v in jugada["discard"]:
             for _ in range(4):
@@ -258,6 +303,11 @@ class Partida:
         self.monton.extend(jugada["cards"])
         self.plays_this_round.append({"player": nombre, "count": len(jugada["cards"])})
         ultima = list(jugada["cards"])
+        self.registrar({"evento": "jugada", "ronda": self.round_number, "jugador": nombre,
+                        "descarta": jugada["discard"], "valor_declarado": self.round_value,
+                        "cantidad": len(ultima), "cartas_reales": ultima,
+                        "es_verdad": all(c in (self.round_value, 1) for c in ultima),
+                        "le_quedan": len(self.manos[nombre])})
         self.decir(f"{nombre} juega {len(ultima)} carta(s) y declara: {len(ultima)} x {self.round_value}. "
                    f"(le quedan {len(self.manos[nombre])})")
 
@@ -285,6 +335,7 @@ class Partida:
             "declared_count": len(ultima), "challenger": desconfiado_por, "revealed_cards": list(ultima),
             "was_true": era_verdad, "pile_taker": recoge, "pile_size": len(self.monton),
         })
+        self.registrar({"evento": "desconfianza", **self.past_rounds[-1]})
         self.manos[recoge].extend(self.monton)
         self.monton = []
         self.round_value = None
@@ -306,5 +357,10 @@ class Partida:
             self.decir(f"\n*** ¡{self.ganador} se queda sin cartas y GANA! ({turnos} turnos) ***")
         else:
             self.decir(f"\nLímite de {self.max_turnos} turnos alcanzado: partida no terminada.")
-        return {"ganador": self.ganador, "terminada": self.ganador is not None,
-                "turnos": turnos, "rondas": self.round_number, "errores": dict(self.errores)}
+        resultado = {"ganador": self.ganador, "terminada": self.ganador is not None,
+                     "turnos": turnos, "rondas": self.round_number, "errores": dict(self.errores)}
+        self.registrar({"evento": "fin", **resultado,
+                        "manos_finales": {n: sorted(m) for n, m in self.manos.items()}})
+        if self.log_jsonl:
+            print(f"Partida guardada en: {self.log_txt}  y  {self.log_jsonl}")
+        return resultado

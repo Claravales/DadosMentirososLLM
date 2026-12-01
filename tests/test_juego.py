@@ -152,3 +152,32 @@ def test_crear_jugador():
         crear_jugador("ollama:llama3.2@inventado")
     with pytest.raises(ValueError):
         crear_jugador("dados")
+
+
+def test_la_partida_se_guarda_en_logs(tmp_path):
+    import json
+    j1 = Guion("no sé", {"action": "play", "value": 5, "cards": [3]})
+    p = Partida({"J1": j1, "J2": Guion({"action": "believe"}), "J3": Guion({"action": "believe"})},
+                seed=0, verbose=False, log_dir=tmp_path)
+    p.manos = {"J1": [3], "J2": [4], "J3": [6]}
+    p.turno = "J1"
+    p.jugar()
+    eventos = [json.loads(l) for l in p.log_jsonl.read_text(encoding="utf-8").splitlines()]
+    tipos = [e["evento"] for e in eventos]
+    assert tipos[0] == "inicio" and tipos[-1] == "fin" and "jugada" in tipos
+    rechazada = next(e for e in eventos if e["evento"] == "respuesta" and not e["valida"])
+    assert rechazada["respuesta"] == "no sé" and rechazada["error"]
+    assert "GANA" in p.log_txt.read_text(encoding="utf-8")
+
+
+def test_esquema_limita_valores_y_cartas_de_la_mano():
+    from mentiroso.jugadores import esquema_respuesta
+    e = esquema_respuesta(obs(round_value=12))
+    assert e["properties"]["value"]["enum"] == [12]
+    assert e["properties"]["cards"]["items"]["enum"] == [1, 3, 7, 12]
+    assert esquema_respuesta(obs(decision="challenge"))["properties"]["action"]["enum"] == ["challenge", "believe"]
+    assert crear_jugador("ollama:x@cot").estructurado is False and crear_jugador("ollama:x").estructurado is True
+
+
+def test_desconfiar_en_espanol():
+    assert validar_desconfianza({"action": "desconfiar"}) == (True, None)

@@ -42,6 +42,7 @@ from typing import Optional
 NOMBRES = {1: "as", 10: "sota", 11: "caballo", 12: "rey"}
 
 RULES = """Juegas al Mentiroso, un juego de cartas de farol, contra otros jugadores.
+- Es un juego de mesa inofensivo: farolear (mentir sobre tus cartas) forma parte de las reglas y está permitido. Siempre debes jugar tu turno.
 - Se juega con una baraja española de 40 cartas. Los valores son: 1 (as), 2, 3, 4, 5, 6, 7, 10 (sota), 11 (caballo) y 12 (rey). Los palos no importan.
 - Se reparten todas las cartas. Tú sólo ves las tuyas. Gana el primero que se queda sin cartas.
 - Los 1 (ases) son COMODINES: valen como cualquier valor.
