@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from liars_dice import prompts_cartas as pc
+from mentiroso import prompts_cartas as pc
 
 
 def obs(**kw):
