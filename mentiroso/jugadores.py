@@ -72,14 +72,37 @@ class JugadorHumano:
         return accion
 
 
+def esquema_respuesta(obs: Observation) -> dict:
+    """JSON schema para la salida estructurada de Ollama: el modelo SÓLO puede escribir una
+    respuesta con la forma correcta, con valores permitidos y cartas que tiene en la mano."""
+    if obs.decision == "challenge":
+        return {"type": "object", "required": ["action"],
+                "properties": {"action": {"type": "string", "enum": ["challenge", "believe"]}}}
+    valores = [obs.round_value] if obs.round_value is not None else list(VALORES_DECLARABLES)
+    propiedades = {
+        "action": {"type": "string", "enum": ["play"]},
+        "value": {"type": "integer", "enum": valores},
+        "cards": {"type": "array", "minItems": 1, "maxItems": len(obs.your_hand),
+                  "items": {"type": "integer", "enum": sorted(set(obs.your_hand))}},
+    }
+    if obs.discardable_values:
+        propiedades["discard"] = {"type": "array", "items": {"type": "integer", "enum": list(obs.discardable_values)}}
+    return {"type": "object", "required": ["action", "value", "cards"], "properties": propiedades}
+
+
 class JugadorOllama:
-    """Pregunta a un modelo local de Ollama (http://localhost:11434) con los prompts de prompts_cartas."""
+    """Pregunta a un modelo local de Ollama (http://localhost:11434) con los prompts de prompts_cartas.
+
+    Con `estructurado=True` (por defecto, salvo con el estilo "cot") se usa la salida estructurada
+    de Ollama con `esquema_respuesta`: el modelo no puede responder con un formato incorrecto."""
 
     def __init__(self, modelo: str, estilo: str = "basic", host: str = "http://127.0.0.1:11434",
-                 temperature: float = 0.7, timeout: float = 120.0):
+                 temperature: float = 0.7, timeout: float = 120.0, estructurado: Optional[bool] = None):
         prompts_cartas.check_style(estilo)
         self.modelo, self.estilo, self.host = modelo, estilo, host.rstrip("/")
         self.temperature, self.timeout = temperature, timeout
+        # "cot" necesita escribir su razonamiento en texto libre antes del JSON
+        self.estructurado = estilo != "cot" if estructurado is None else estructurado
 
     def actuar(self, obs: Observation, feedback: Optional[str] = None) -> str:
         payload = {
@@ -88,6 +111,8 @@ class JugadorOllama:
             "stream": False,
             "options": {"temperature": self.temperature},
         }
+        if self.estructurado:
+            payload["format"] = esquema_respuesta(obs)
         req = urllib.request.Request(f"{self.host}/api/chat", data=json.dumps(payload).encode("utf-8"),
                                      headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=self.timeout) as resp:
