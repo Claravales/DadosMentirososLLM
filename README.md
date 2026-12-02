@@ -14,6 +14,7 @@ El **Mentiroso** es un juego de cartas de farol. Gana quien consigue deshacerse 
 8. [Resumen de las reglas](#resumen-de-las-reglas)
 9. [Ejemplo de una ronda](#ejemplo-de-una-ronda)
 10. [Decisiones de implementación](#decisiones-de-implementación)
+11. [Cómo arrancar la interfaz web](#cómo-arrancar-la-interfaz-web)
 
 ---
 
@@ -123,3 +124,55 @@ Estos puntos no están fijados en las reglas básicas del juego, y los hemos dec
 | Límite de seguridad | 500 turnos. Solo evita bucles infinitos; en una partida normal no se alcanza. Si ocurre, la partida se anota como no terminada |
 
 **Información de cada jugador.** Cada jugador conoce solo sus cartas. Es información pública cuántas cartas tiene cada jugador, el tamaño del montón, las jugadas declaradas, las cartas destapadas tras una desconfianza y los grupos descartados.
+
+## Cómo arrancar la interfaz web
+
+La interfaz web permite ver partidas entre bots y modelos de lenguaje con las cartas de la baraja española, directamente en el navegador. Todo funciona en local.
+
+### Requisitos
+
+- **Python 3.8 o superior.** La interfaz solo usa la librería estándar: no hay que instalar dependencias.
+- **[Ollama](https://ollama.com)** (opcional), si quieres que jueguen modelos de lenguaje. Descarga antes los modelos que vayas a usar, por ejemplo:
+
+  ```bash
+  ollama pull llama3.2
+  ```
+
+  Sin Ollama se puede jugar igualmente con el bot `aleatorio`.
+
+### Arrancar
+
+Desde la carpeta raíz del proyecto:
+
+```bash
+python web_app.py
+```
+
+El servidor se abre en `http://127.0.0.1:8765` (si el puerto está ocupado, prueba los siguientes) y abre una pestaña del navegador automáticamente. Si ya estaba en marcha, solo vuelve a abrir la pestaña.
+
+Al cerrar la pestaña, el servidor se cierra solo a los pocos segundos. También se puede parar con `Ctrl+C` en la terminal.
+
+### Opciones
+
+| Opción | Qué hace |
+|---|---|
+| `--port 8765` | Puerto en el que escucha el servidor (por defecto, 8765) |
+| `--no-browser` | No abre el navegador automáticamente; entra tú en la dirección que aparece en la terminal |
+| `--logs carpeta` | Carpeta donde se guardan las partidas (por defecto, `logs/`) |
+| `--sin-log` | No guarda las partidas |
+
+### Uso
+
+1. Añade de **2 a 6 jugadores** con el botón **+ Añadir**: el bot `aleatorio`, los modelos instalados en Ollama (con el estilo que elijas: `basic`, `cot`, `agresivo`, `conservador` o `probabilista`) o uno personalizado con el formato `ollama:<modelo>@<estilo>`.
+2. Elige el número de partidas y la semilla, y si quieres **rotar los asientos** entre partidas (compensa la ventaja de salir primero).
+3. Pulsa **Jugar**. Puedes cambiar la velocidad, pausar o ocultar las cartas de los jugadores mientras se juega.
+
+Si Ollama no está abierto, la aplicación intenta arrancarlo; si un modelo no está instalado, te indica el comando `ollama pull` para instalarlo.
+
+Cada partida se guarda en `logs/` como narración (`.txt`) y detalle (`.jsonl`). El botón **Abrir carpeta de registros** abre esa carpeta.
+
+> El jugador `humano` no está disponible en la interfaz web. Para jugar tú contra los bots, usa la consola:
+>
+> ```bash
+> python jugar.py humano aleatorio ollama:llama3.2@cot
+> ```
