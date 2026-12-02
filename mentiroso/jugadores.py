@@ -8,9 +8,11 @@ Spec de jugador (para `crear_jugador`):  humano | aleatorio | ollama:<modelo>[@<
 """
 from __future__ import annotations
 
+import itertools
 import json
 import random
 import urllib.request
+from collections import Counter
 from typing import Optional
 
 from . import prompts_cartas
@@ -74,20 +76,44 @@ class JugadorHumano:
 
 def esquema_respuesta(obs: Observation) -> dict:
     """JSON schema para la salida estructurada de Ollama: el modelo SÓLO puede escribir una
-    respuesta con la forma correcta, con valores permitidos y cartas que tiene en la mano."""
+    respuesta con la forma correcta, con valores permitidos y cartas que tiene en la mano.
+
+    Las cartas van como RECUENTO por valor ({"12": 2, "1": 0, ...}), no como lista: con una lista
+    el esquema no puede impedir repetir un valor más veces de las que se tiene (los modelos
+    pequeños escribían [12, 12, 12, ...] teniendo dos). Con el recuento, cada valor tiene como
+    máximo las copias que hay en la mano. El descarte va igual: {"7": true/false}, sin repeticiones.
+
+    Si hay grupos que se pueden descartar, el esquema es un "anyOf" con una variante por cada
+    combinación de descartes: en la variante en que descarta el 7, "cards" ya no tiene el 7
+    (si no, el modelo descartaba el grupo y además jugaba cartas de ese valor)."""
     if obs.decision == "challenge":
         return {"type": "object", "required": ["action"],
                 "properties": {"action": {"type": "string", "enum": ["challenge", "believe"]}}}
     valores = [obs.round_value] if obs.round_value is not None else list(VALORES_DECLARABLES)
-    propiedades = {
-        "action": {"type": "string", "enum": ["play"]},
-        "value": {"type": "integer", "enum": valores},
-        "cards": {"type": "array", "minItems": 1, "maxItems": len(obs.your_hand),
-                  "items": {"type": "integer", "enum": sorted(set(obs.your_hand))}},
-    }
-    if obs.discardable_values:
-        propiedades["discard"] = {"type": "array", "items": {"type": "integer", "enum": list(obs.discardable_values)}}
-    return {"type": "object", "required": ["action", "value", "cards"], "properties": propiedades}
+    grupos = list(obs.discardable_values)
+    variantes = [_esquema_jugada(valores, Counter(obs.your_hand), grupos, eleccion)
+                 for eleccion in itertools.product((False, True), repeat=len(grupos))]
+    return variantes[0] if len(variantes) == 1 else {"anyOf": variantes}
+
+
+def _esquema_jugada(valores: list[int], copias: Counter, grupos: list[int], eleccion: tuple) -> dict:
+    """Una variante del esquema de jugada, con los descartes ya decididos (`eleccion`)."""
+    propiedades: dict = {"action": {"type": "string", "enum": ["play"]}}
+    requeridas = ["action"]
+    if grupos:
+        propiedades["discard"] = {"type": "object", "required": [str(v) for v in grupos],
+                                  "properties": {str(v): {"type": "boolean", "enum": [d]}
+                                                 for v, d in zip(grupos, eleccion)}}
+        requeridas.append("discard")
+    for v, descarta in zip(grupos, eleccion):
+        if descarta:
+            del copias[v]
+    propiedades["value"] = {"type": "integer", "enum": valores}
+    propiedades["cards"] = {"type": "object", "required": [str(v) for v in sorted(copias)],
+                            "properties": {str(v): {"type": "integer", "enum": list(range(n + 1))}
+                                           for v, n in sorted(copias.items())}}
+    requeridas += ["value", "cards"]
+    return {"type": "object", "required": requeridas, "properties": propiedades}
 
 
 class JugadorOllama:
@@ -107,7 +133,8 @@ class JugadorOllama:
     def actuar(self, obs: Observation, feedback: Optional[str] = None) -> str:
         payload = {
             "model": self.modelo,
-            "messages": prompts_cartas.build_messages(obs, feedback, self.estilo),
+            "messages": prompts_cartas.build_messages(obs, feedback, self.estilo,
+                                                      recuento=self.estructurado),
             "stream": False,
             "options": {"temperature": self.temperature},
         }

@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import random
 import shutil
 import subprocess
 import sys
@@ -24,7 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from mentiroso.juego import Partida
+from mentiroso.juego import SEMILLA_MAX, Partida
 from mentiroso.jugadores import crear_jugador
 from mentiroso.prompts_cartas import STYLES
 
@@ -165,8 +166,10 @@ def _worker(cfg: dict, stop: threading.Event) -> None:
                 raise Stopped()
             order = specs[g % n:] + specs[:g % n] if cfg["rotate"] else specs  # rotar asientos entre partidas
             seats = {f"J{i + 1}": s for i, s in enumerate(order)}
-            meta = {"_g": g + 1, "_total": cfg["games"], "_specs": seats}
-            partida = PartidaWeb({name: crear_jugador(s) for name, s in seats.items()}, seed=cfg["seed"] + g,
+            # semilla aleatoria: un reparto nuevo en cada partida (se guarda en el log y se muestra para repetirla)
+            seed = random.randrange(SEMILLA_MAX + 1) if cfg["random_seed"] else cfg["seed"] + g
+            meta = {"_g": g + 1, "_total": cfg["games"], "_specs": seats, "_seed": seed}
+            partida = PartidaWeb({name: crear_jugador(s) for name, s in seats.items()}, seed=seed,
                                  log_dir=None if cfg["no_log"] else str(LOGS),
                                  emit=lambda ev, meta=meta: push({**ev, **meta}), stop=stop)
             partida.jugar()
@@ -194,7 +197,8 @@ def start(body: dict, no_log: bool) -> tuple[int, dict]:
     try:
         players = [str(p).strip() for p in body.get("players", []) if str(p).strip()]
         cfg = {"players": players, "games": max(1, min(int(body.get("games", 5)), 500)),
-               "seed": int(body.get("seed", 0)), "rotate": bool(body.get("rotate", True)), "no_log": no_log}
+               "seed": int(body.get("seed", 0)), "random_seed": bool(body.get("random_seed", False)),
+               "rotate": bool(body.get("rotate", True)), "no_log": no_log}
     except (TypeError, ValueError) as exc:
         return 400, {"error": f"Parámetros inválidos: {exc}"}
     if not 2 <= len(players) <= 6:

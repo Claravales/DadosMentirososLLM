@@ -164,7 +164,7 @@ Al cerrar la pestaña, el servidor se cierra solo a los pocos segundos. También
 ### Uso
 
 1. Añade de **2 a 6 jugadores** con el botón **+ Añadir**: el bot `aleatorio`, los modelos instalados en Ollama (con el estilo que elijas: `basic`, `cot`, `agresivo`, `conservador` o `probabilista`) o uno personalizado con el formato `ollama:<modelo>@<estilo>`.
-2. Elige el número de partidas y la semilla, y si quieres **rotar los asientos** entre partidas (compensa la ventaja de salir primero).
+2. Elige el número de partidas y la semilla, y si quieres **rotar los asientos** entre partidas (compensa la ventaja de salir primero). Con **Semilla aleatoria** cada partida tiene un reparto nuevo; la semilla usada aparece en el registro de la partida y en el log, por si quieres repetirla.
 3. Pulsa **Jugar**. Puedes cambiar la velocidad, pausar o ocultar las cartas de los jugadores mientras se juega.
 
 Si Ollama no está abierto, la aplicación intenta arrancarlo; si un modelo no está instalado, te indica el comando `ollama pull` para instalarlo.

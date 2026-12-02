@@ -24,6 +24,7 @@ VALORES_DECLARABLES = tuple(v for v in VALORES if v != 1)  # el as es comodín: 
 PALOS = ("oros", "copas", "espadas", "bastos")
 MAX_TURNOS = 500          # límite de seguridad (ver "Decisiones de implementación")
 MAX_INTENTOS = 3          # respuestas inválidas seguidas antes de jugar por el jugador
+SEMILLA_MAX = 9999        # semillas aleatorias entre 0 y este valor (igual que el selector de la web)
 HISTORIAL_MAX = 10        # rondas destapadas que se pasan en la observación (para no alargar el prompt)
 
 
@@ -71,24 +72,26 @@ def grupos_de_cuatro(mano) -> tuple[int, ...]:
 
 # ------------------------------------------------------------------ lectura de respuestas
 _THINK_RE = re.compile(r"<think>.*?(</think>|$)", re.DOTALL | re.IGNORECASE)
-_JSON_RE = re.compile(r"\{[^{}]*\}")
+_DECODER = json.JSONDecoder()
 
 
 def parse_respuesta(respuesta) -> Optional[dict]:
-    """Devuelve el ÚLTIMO objeto JSON válido de la respuesta (o el dict tal cual)."""
+    """Devuelve el ÚLTIMO objeto JSON válido con "action" de la respuesta (o el dict tal cual).
+    Admite objetos anidados, p. ej. {"action": "play", "cards": {"12": 2}}."""
     if isinstance(respuesta, dict):
         return respuesta
     if not respuesta:
         return None
     texto = _THINK_RE.sub(" ", str(respuesta))
-    for trozo in reversed(_JSON_RE.findall(texto)):
+    encontrado = None
+    for m in re.finditer(r"\{", texto):
         try:
-            obj = json.loads(trozo)
-        except json.JSONDecodeError:
+            obj, _ = _DECODER.raw_decode(texto, m.start())
+        except ValueError:
             continue
         if isinstance(obj, dict) and "action" in obj:
-            return obj
-    return None
+            encontrado = obj
+    return encontrado
 
 
 def _entero(x) -> Optional[int]:
@@ -102,8 +105,23 @@ def _entero(x) -> Optional[int]:
 
 
 def _lista_enteros(x) -> Optional[list[int]]:
+    """Lista de enteros. Acepta también el formato por recuento de la salida estructurada:
+    {"12": 2, "1": 1} -> [1, 12, 12]   y   {"7": true, "10": false} -> [7]."""
     if x is None:
         return []
+    if isinstance(x, dict):
+        nums = []
+        for k, n in x.items():
+            v = _entero(k)
+            if v is None:
+                return None
+            if isinstance(n, bool):
+                n = int(n)
+            n = _entero(n)
+            if n is None:
+                return None
+            nums.extend([v] * n)
+        return sorted(nums)
     if not isinstance(x, list):
         x = [x]
     nums = [_entero(v) for v in x]
@@ -151,9 +169,13 @@ def validar_jugada(accion: Optional[dict], obs: Observation) -> tuple[Optional[d
 
     cartas = _lista_enteros(accion.get("cards"))
     if not cartas:
-        return None, "'cards' debe ser una lista con al menos una carta de tu mano."
+        return None, ("'cards' debe tener al menos una carta de tu mano "
+                      "(en el formato por recuento, al menos un valor con 1 o más).")
     if not _contiene(mano, cartas):
-        return None, f"Las cartas {cartas} no están en tu mano {sorted(mano)}."
+        tienes, pones = Counter(mano), Counter(cartas)
+        detalle = "; ".join(f"pusiste {pones[v]} de valor {v} y tienes {tienes[v]}"
+                            for v in sorted(pones) if pones[v] > tienes[v])
+        return None, f"Las cartas {cartas} no están en tu mano {sorted(mano)} ({detalle})."
     return {"discard": descarte, "value": valor, "cards": cartas}, None
 
 

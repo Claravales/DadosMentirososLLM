@@ -43,3 +43,21 @@ def test_start_rechaza_jugadores_invalidos():
     assert web_app.start({"players": ["aleatorio"]}, True)[0] == 400            # faltan jugadores
     assert web_app.start({"players": ["aleatorio", "humano"]}, True)[0] == 400  # humano solo por consola
     assert web_app.start({"players": ["aleatorio", "marciano"]}, True)[0] == 400
+
+
+def _semillas(random_seed, monkeypatch):
+    eventos = []
+    monkeypatch.setattr(web_app.RUN, "push", eventos.append)
+    cfg = {"players": ["aleatorio"] * 3, "games": 4, "seed": 10, "random_seed": random_seed,
+           "rotate": True, "no_log": True}
+    web_app._worker(cfg, threading.Event())
+    inicios = [e for e in eventos if e.get("evento") == "inicio"]
+    assert all(e["seed"] == e["_seed"] for e in inicios)  # la semilla queda en el log y en la interfaz
+    return [e["_seed"] for e in inicios]
+
+
+def test_semilla_fija_y_semilla_aleatoria(monkeypatch):
+    assert _semillas(False, monkeypatch) == [10, 11, 12, 13]
+    aleatorias = _semillas(True, monkeypatch)
+    assert len(aleatorias) == 4 and all(0 <= s <= web_app.SEMILLA_MAX for s in aleatorias)
+    assert aleatorias != [10, 11, 12, 13]

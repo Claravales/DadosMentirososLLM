@@ -73,6 +73,7 @@ input[type=text],input[type=number],select{width:100%;background:var(--s2);color
 .step output{font-size:17px;font-weight:600;min-width:1.2em}
 .step button{width:24px;height:24px;border-radius:8px;color:var(--muted);font-size:16px}
 .step button:hover{background:var(--s3);color:var(--text)}
+.step.off{opacity:.45} .step.off button{pointer-events:none}
 .switch{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;cursor:pointer;font-size:13.5px}
 .switch small{display:block;color:var(--faint);font-size:12px;line-height:1.35}
 .switch input{appearance:none;width:36px;height:21px;border-radius:99px;background:var(--s3);position:relative;flex:none;cursor:pointer;transition:.2s;border:1px solid var(--line2)}
@@ -253,6 +254,7 @@ button.pill{cursor:pointer;transition:.15s} button.pill:hover{color:var(--text);
       <h2>Partida</h2>
       <div class="grid3" id="steppers"></div>
       <label class="switch"><span>Rotar asientos<small>Compensa la ventaja de salir primero</small></span><input type="checkbox" id="rotate" checked></label>
+      <label class="switch"><span>Semilla aleatoria<small>Un reparto distinto en cada partida</small></span><input type="checkbox" id="randseed"></label>
     </div>
 
     <button class="go" id="go"><span id="goicon">▶</span><span id="gotxt">Jugar</span></button>
@@ -374,7 +376,7 @@ const STEPS = [['games', 'Partidas', 1, 500, store.get('games', 3)], ['seed', 'S
 const vals = Object.fromEntries(STEPS.map(s => [s[0], s[4]]));
 function drawSteppers() {
   $('steppers').innerHTML = STEPS.map(([k, l]) =>
-    `<div class="step"><label>${l}</label><div><button data-k="${k}" data-d="-1" aria-label="Menos ${l}">−</button><output>${vals[k]}</output><button data-k="${k}" data-d="1" aria-label="Más ${l}">+</button></div></div>`).join('');
+    `<div class="step${k === 'seed' && $('randseed').checked ? ' off' : ''}"><label>${l}</label><div><button data-k="${k}" data-d="-1" aria-label="Menos ${l}">−</button><output>${vals[k]}</output><button data-k="${k}" data-d="1" aria-label="Más ${l}">+</button></div></div>`).join('');
 }
 $('steppers').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -386,6 +388,8 @@ $('steppers').addEventListener('click', e => {
 $('steppers').style.gridTemplateColumns = 'repeat(2,1fr)';
 $('rotate').checked = store.get('rotate', true);
 $('rotate').onchange = () => store.set('rotate', $('rotate').checked);
+$('randseed').checked = store.get('randseed', false);
+$('randseed').onchange = () => { store.set('randseed', $('randseed').checked); drawSteppers(); };
 
 /* ------------------------------------------------------------------ reproducción */
 let since = 0, queue = [], busy = false, paused = false, serverRunning = false, serverError = null, timer = null, running = false;
@@ -473,7 +477,7 @@ function apply(ev) {
       resetTable(); S.players = Object.entries(ev._specs).map(([name, spec]) => ({name, spec}));
       S.hands = Object.fromEntries(Object.entries(ev.manos_iniciales).map(([n, h]) => [n, [...h]]));
       S.g = ev._g; S.total = ev._total; S.round = 1; S.active = ev.primero; S.roll = true;
-      logHead(`Partida ${ev._g} de ${ev._total}`);
+      logHead(`Partida ${ev._g} de ${ev._total}` + (ev._seed != null ? ` · semilla ${ev._seed}` : ''));
       logLine(S.players.map(p => `${nm(p.name)} ${esc(labelOf(p.spec))}`).join(' · '));
       logLine(`Reparto: ${plural(count(S.players[0].name), 'carta', 'cartas')} cada uno. Empieza ${nm(ev.primero)}.`);
       logHead('Ronda 1');
@@ -563,7 +567,8 @@ async function start() {
   $('err').textContent = '';
   if (lineup.length < 2) { $('err').textContent = 'Añade al menos 2 jugadores.'; return; }
   menuOpen = false; drawLineup();
-  const body = {players: lineup, games: vals.games, seed: vals.seed, rotate: $('rotate').checked};
+  const body = {players: lineup, games: vals.games, seed: vals.seed, random_seed: $('randseed').checked,
+                rotate: $('rotate').checked};
   let r, j;
   try { r = await fetch('/api/start', {method: 'POST', body: JSON.stringify(body)}); j = await r.json(); }
   catch { $('err').textContent = 'No se pudo contactar con la aplicación.'; return; }
@@ -614,10 +619,11 @@ const TUT = [
   {sel: () => document.querySelector('aside > .sec'), pos: 'right', title: 'Elige quién juega', tryOn: '#menu .opt, .chip button', tryText: 'Pulsa «+ Añadir» y elige un jugador (o quita uno con la ×).',
    leave() { menuOpen = false; drawLineup(); }, html: `
     <p>Cada chip de color es un jugador: <b>bots</b> o <b>modelos de Ollama</b> instalados en tu equipo, con el <b>estilo</b> de juego que prefieras. Hacen falta de 2 a 6.</p>`},
-  {sel: () => document.querySelector('aside > .sec:nth-of-type(2)'), pos: 'right', title: 'Ajusta la partida', tryOn: '#steppers button, #rotate', tryText: 'Pulsa + o − en «Partidas», o toca el interruptor.', html: `
+  {sel: () => document.querySelector('aside > .sec:nth-of-type(2)'), pos: 'right', title: 'Ajusta la partida', tryOn: '#steppers button, #rotate, #randseed', tryText: 'Pulsa + o − en «Partidas», o toca el interruptor.', html: `
     <ul>
       <li><b>Partidas</b>: cuántas se juegan seguidas.</li>
       <li><b>Semilla</b>: misma semilla = mismo reparto, para repetir una partida.</li>
+      <li><b>Semilla aleatoria</b>: cada partida con un reparto nuevo (la semilla sale en el registro, por si quieres repetirla).</li>
       <li><b>Rotar asientos</b>: reparte la ventaja de empezar primero.</li>
     </ul>`},
   {sel: '#go', pos: 'right', title: '¡Juega!', tryOn: '#go', auto: true, ok: () => lineup.length >= 2, tryText: 'Pulsa «Jugar» para lanzar una partida de verdad.', html: `

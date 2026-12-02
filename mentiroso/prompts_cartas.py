@@ -30,6 +30,8 @@ Formato de las respuestas que el modelo debe dar:
   decision == "play":
       {"action": "play", "value": 12, "cards": [12, 1]}              (+ opcional "discard": [7])
       {"action": "discard", "discard": [7]}                          (solo si descartar te deja sin cartas)
+    con build_messages(..., recuento=True) (salida estructurada de Ollama), las cartas van por recuento:
+      {"action": "play", "value": 12, "cards": {"1": 1, "3": 0, "12": 1}}  (+ "discard": {"7": true})
   decision == "challenge":
       {"action": "challenge"}   o   {"action": "believe"}
 ===========================================================================================================
@@ -62,7 +64,16 @@ Si quieres descartar un grupo de cuatro cartas iguales antes de jugar, añade "d
 Si al descartar te quedas sin cartas, responde sólo: {"action": "discard", "discard": [7]}
 Los números del ejemplo son sólo ilustrativos: elige los tuyos según tu situación."""
 
-FORMAT_CHALLENGE = """Responde ÚNICAMENTE con un objeto JSON en una línea:
+# Variante para la salida estructurada de Ollama: las cartas van como recuento por valor, así el
+# esquema impide jugar más copias de un valor de las que tienes (ver jugadores.esquema_respuesta).
+FORMAT_PLAY_RECUENTO = """Responde ÚNICAMENTE con un objeto JSON, con NÚMEROS enteros:
+{"action": "play", "value": 12, "cards": {"1": 1, "3": 0, "12": 1}}
+  - "value": el valor que declaras. Es el valor de la ronda; si abres tú la ronda, el que elijas (nunca el 1).
+  - "cards": para CADA valor de tu mano, CUÁNTAS cartas de ese valor juegas DE VERDAD (0 si ninguna). No puedes jugar más de las que tienes. Juega al menos una carta en total. Declaras tantas cartas como sumen.
+Si tienes grupos de cuatro cartas iguales, añade "discard": {"7": true} (true para descartar ese grupo antes de jugar, false para no hacerlo). No juegues en "cards" cartas que descartas.
+Los números del ejemplo son sólo ilustrativos: elige los tuyos según tu situación."""
+
+FORMAT_CHALLENGE ="""Responde ÚNICAMENTE con un objeto JSON en una línea:
 {"action": "challenge"}   para DESCONFIAR de la última jugada
 {"action": "believe"}     para CREER la jugada y no desconfiar"""
 
@@ -169,9 +180,15 @@ def describe_state(obs) -> str:
     return "\n".join(lines)
 
 
-def build_messages(obs, feedback: Optional[str] = None, style: str = "basic") -> list[dict]:
+def build_messages(obs, feedback: Optional[str] = None, style: str = "basic",
+                   recuento: bool = False) -> list[dict]:
+    """`recuento=True`: pide las cartas como recuento por valor (para la salida estructurada)."""
     decision = getattr(obs, "decision", "play")
-    system = RULES + "\n\n" + (FORMAT_CHALLENGE if decision == "challenge" else FORMAT_PLAY)
+    if decision == "challenge":
+        formato = FORMAT_CHALLENGE
+    else:
+        formato = FORMAT_PLAY_RECUENTO if recuento else FORMAT_PLAY
+    system = RULES + "\n\n" + formato
     extra = STYLES.get(style, "")
     if extra:
         system += "\n\n" + extra

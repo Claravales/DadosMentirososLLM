@@ -172,11 +172,46 @@ def test_la_partida_se_guarda_en_logs(tmp_path):
 
 def test_esquema_limita_valores_y_cartas_de_la_mano():
     from mentiroso.jugadores import esquema_respuesta
-    e = esquema_respuesta(obs(round_value=12))
-    assert e["properties"]["value"]["enum"] == [12]
-    assert e["properties"]["cards"]["items"]["enum"] == [1, 3, 7, 12]
+    # mano (1, 3, 7, 7, 7, 7, 12) con el grupo de 7 descartable: una variante sin descartar y otra descartando
+    no_descarta, descarta = esquema_respuesta(obs(round_value=12))["anyOf"]
+    assert no_descarta["properties"]["value"]["enum"] == [12]
+    assert no_descarta["properties"]["discard"]["properties"]["7"]["enum"] == [False]
+    cartas = no_descarta["properties"]["cards"]
+    assert cartas["required"] == ["1", "3", "7", "12"]
+    # cada valor como mucho las copias que hay en la mano
+    assert cartas["properties"]["7"]["enum"] == [0, 1, 2, 3, 4]
+    assert cartas["properties"]["12"]["enum"] == [0, 1]
+    # si descarta los 7, ya no puede jugarlos
+    assert descarta["properties"]["discard"]["properties"]["7"]["enum"] == [True]
+    assert descarta["properties"]["cards"]["required"] == ["1", "3", "12"]
+    sin_grupos = esquema_respuesta(obs(discardable_values=()))
+    assert "anyOf" not in sin_grupos and "discard" not in sin_grupos["properties"]
+    assert len(esquema_respuesta(obs(your_hand=(7,) * 4 + (12,) * 4, discardable_values=(7, 12)))["anyOf"]) == 4
     assert esquema_respuesta(obs(decision="challenge"))["properties"]["action"]["enum"] == ["challenge", "believe"]
     assert crear_jugador("ollama:x@cot").estructurado is False and crear_jugador("ollama:x").estructurado is True
+
+
+def test_formato_recuento_de_la_salida_estructurada():
+    texto = '{"action": "play", "discard": {"7": false}, "value": 12, "cards": {"1": 1, "3": 0, "7": 0, "12": 1}}'
+    jugada, error = validar_jugada(parse_respuesta(texto), obs())
+    assert error is None and jugada == {"discard": [], "value": 12, "cards": [1, 12]}
+    jugada, error = validar_jugada({"action": "play", "discard": {"7": True}, "value": 3,
+                                    "cards": {"3": 1}}, obs())
+    assert error is None and jugada["discard"] == [7] and jugada["cards"] == [3]
+    _, error = validar_jugada({"action": "play", "value": 12, "cards": {"12": 0}}, obs())
+    assert "al menos una" in error
+
+
+def test_error_de_cartas_dice_cuantas_tienes():
+    _, error = validar_jugada({"action": "play", "value": 12, "cards": [12, 12, 12]}, obs())
+    assert "pusiste 3 de valor 12 y tienes 1" in error
+
+
+def test_prompt_recuento_solo_en_modo_estructurado():
+    assert pc.FORMAT_PLAY_RECUENTO in pc.build_messages(obs(), recuento=True)[0]["content"]
+    assert pc.FORMAT_PLAY_RECUENTO not in pc.build_messages(obs())[0]["content"]
+    assert pc.FORMAT_CHALLENGE in pc.build_messages(obs(decision="challenge", current_play={"player": "J2", "count": 1},
+                                                        round_value=12), recuento=True)[0]["content"]
 
 
 def test_desconfiar_en_espanol():
